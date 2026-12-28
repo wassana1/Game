@@ -1,10 +1,8 @@
 -- ตัวช่วยเกมต่อสู้ตัวอักษรไทย: อ่านตัวอักษร -> หาคำที่มีครบทุกตัว -> คัดลอก (กดวางและส่งเอง)
 -- ไม่ต้องใช้ API key
--- คลังคำจากพจนานุกรมราชบัณฑิตยสถาน (github.com/nv23/thai-wordlist)
-local DICT_URLS = {
-	"https://raw.githubusercontent.com/nv23/thai-wordlist/master/thai-wordlist.txt",
-	"https://raw.githubusercontent.com/nv23/thai-wordlist/main/thai-wordlist.txt",
-}
+-- คลังคำจากพจนานุกรม ฉบับราชบัณฑิตยสถาน พ.ศ. 2554
+-- (สำเนาที่ไม่เป็นทางการ: github.com/chameleonTK/thai-dictionary ดึงข้อมูลเมื่อ 2021)
+local DICT_URL = "https://raw.githubusercontent.com/chameleonTK/thai-dictionary/5031b5f5bdaa5d80c96ba24c0fad7fa34a8d3932/RoyalInstituteDictionary/words.json"
 
 local UIS = game:GetService("UserInputService")
 local player = game:GetService("Players").LocalPlayer
@@ -232,18 +230,23 @@ local function isThaiWord(word)
 end
 
 local function loadWords()
-	for _, url in ipairs(DICT_URLS) do
-		local ok, text = pcall(function() return game:HttpGet(url, true) end)
-		if ok then
-			for line in text:gmatch("[^\r\n]+") do
-				line = line:match("^%s*(.-)%s*$")
-				local good, length = isThaiWord(line)
-				if good then table.insert(words, { text = line, length = length, syllables = syllables(line) }) end
+	local ok, data = pcall(function()
+		return game:GetService("HttpService"):JSONDecode(game:HttpGet(DICT_URL, true))
+	end)
+	if not ok then return false end
+	local added, n = {}, 0
+	for _, group in pairs(data) do -- จัดกลุ่มตามพยัญชนะ
+		for _, word in ipairs(group) do
+			n = n + 1
+			if n % 1000 == 0 then task.wait() end -- กันเกมค้าง
+			local good, length = isThaiWord(word) -- ข้ามวลีที่มีเว้นวรรคและคำเติมที่มีขีด
+			if good and not added[word] then
+				added[word] = true
+				table.insert(words, { text = word, length = length, syllables = syllables(word) })
 			end
-			if #words > 0 then return true end
 		end
 	end
-	return false
+	return #words > 0
 end
 
 ---------------- ค้นหา ----------------
