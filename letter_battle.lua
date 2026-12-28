@@ -45,7 +45,7 @@ local function box(class, to, x, y, w, h, text, color)
 	return o
 end
 
-local frame = box("Frame", gui, 0, 0, 270, 338, nil, BG)
+local frame = box("Frame", gui, 0, 0, 270, 398, nil, BG)
 frame.Position = UDim2.new(0, 10, 0.38, 0)
 
 local header = box("TextLabel", frame, 8, 8, 180, 36, "หาคำจากตัวอักษร", ACCENT)
@@ -57,23 +57,14 @@ local status = box("TextLabel", frame, 8, 86, 254, 22, "กำลังโหล
 status.TextColor3 = MUTED
 status.TextSize = 14
 
--- ช่องแยกตามจำนวนพยางค์ 3-7 (คำที่สั้นหรือยาวกว่านี้ไม่แสดง)
-local SIZES = { 3, 4, 5, 6, 7 }
+-- รายการเดียว: คำ 4-6 พยางค์ หน้าละ 6 คำ
 local rows = {}
-for i, n in ipairs(SIZES) do
-	local y = 112 + (i - 1) * 44
-	rows[n] = {
-		label = box("TextLabel", frame, 8, y, 66, 40, n .. " พยางค์", ACCENT),
-		prev = box("TextButton", frame, 78, y, 30, 40, "<"),
-		word = box("TextButton", frame, 112, y, 112, 40, "-"),
-		next = box("TextButton", frame, 228, y, 34, 40, ">"),
-	}
-	rows[n].label.TextSize = 13
-	rows[n].word.TextScaled = true
-	local limit = Instance.new("UITextSizeConstraint")
-	limit.MaxTextSize = 17
-	limit.Parent = rows[n].word
+for i = 1, 6 do
+	rows[i] = box("TextButton", frame, 8, 112 + (i - 1) * 40, 254, 36, "-")
 end
+local prev = box("TextButton", frame, 8, 354, 72, 36, "<", ACCENT)
+local pageLabel = box("TextLabel", frame, 86, 354, 98, 36, "0/0")
+local nextPage = box("TextButton", frame, 190, 354, 72, 36, ">", ACCENT)
 
 local bubble = box("TextButton", gui, 0, 0, 56, 56, "คำ", ACCENT)
 bubble.Visible = false
@@ -244,7 +235,7 @@ local function loadWords()
 end
 
 ---------------- ค้นหา ----------------
-local found, page, used = {}, {}, {}
+local found, used, page = {}, {}, 1
 local letters = {}
 
 local function hasAll(word)
@@ -258,13 +249,14 @@ local function hasAll(word)
 end
 
 local function show()
-	for _, n in ipairs(SIZES) do
-		local row, list = rows[n], found[n]
-		local item = list[page[n]]
-		row.word.Text = item and item.text or "-"
-		row.word.BackgroundColor3 = (item and used[item.text]) and GREEN or CARD
-		row.label.Text = string.format("%d พยางค์\n%d/%d", n, item and page[n] or 0, #list)
+	local pages = math.max(1, math.ceil(#found / 6))
+	page = (page - 1) % pages + 1
+	for i, row in ipairs(rows) do
+		local item = found[(page - 1) * 6 + i]
+		row.Text = item and (item.text .. "  (" .. item.syllables .. ")") or "-"
+		row.BackgroundColor3 = (item and used[item.text]) and GREEN or CARD
 	end
+	pageLabel.Text = page .. "/" .. pages
 end
 
 local function use(item)
@@ -276,37 +268,29 @@ local function use(item)
 end
 
 local function search()
-	used = {}
-	for _, n in ipairs(SIZES) do found[n], page[n] = {}, 1 end
-	local total = 0
+	found, used, page = {}, {}, 1
+	local joined = table.concat(letters)
 	for _, item in ipairs(words) do
-		if found[item.syllables] and hasAll(item.text) then
-			table.insert(found[item.syllables], item)
-			total = total + 1
+		if item.syllables >= 4 and item.syllables <= 6 and hasAll(item.text) then
+			item.near = item.text:find(joined, 1, true) ~= nil -- ตัวอักษรติดกันตามลำดับโจทย์
+			table.insert(found, item)
 		end
 	end
-	for _, n in ipairs(SIZES) do
-		table.sort(found[n], function(a, b)
-			if a.length ~= b.length then return a.length < b.length end
-			return a.text < b.text
-		end)
-	end
+	table.sort(found, function(a, b)
+		if a.near ~= b.near then return a.near end
+		if a.length ~= b.length then return a.length < b.length end
+		return a.text < b.text
+	end)
 	letterLabel.Text = "ตัวอักษร: " .. table.concat(letters, "  ")
-	status.Text = "พบ " .. total .. " คำ"
+	status.Text = "พบ " .. #found .. " คำ (4-6 พยางค์)"
 	show()
 end
 
-for _, n in ipairs(SIZES) do
-	found[n], page[n] = {}, 1
-	local function step(d)
-		if #found[n] == 0 then return end
-		page[n] = (page[n] - 1 + d) % #found[n] + 1
-		show()
-	end
-	rows[n].prev.Activated:Connect(function() step(-1) end)
-	rows[n].next.Activated:Connect(function() step(1) end)
-	rows[n].word.Activated:Connect(function() use(found[n][page[n]]) end)
+for i, row in ipairs(rows) do
+	row.Activated:Connect(function() use(found[(page - 1) * 6 + i]) end)
 end
+prev.Activated:Connect(function() page = page - 1 show() end)
+nextPage.Activated:Connect(function() page = page + 1 show() end)
 
 ---------------- อ่านตัวอักษรจากจอ ----------------
 local function visible(o)
