@@ -45,7 +45,7 @@ local function box(class, to, x, y, w, h, text, color)
 	return o
 end
 
-local frame = box("Frame", gui, 0, 0, 270, 398, nil, BG)
+local frame = box("Frame", gui, 0, 0, 270, 438, nil, BG)
 frame.Position = UDim2.new(0, 10, 0.38, 0)
 
 local header = box("TextLabel", frame, 8, 8, 180, 36, "หาคำจากตัวอักษร", ACCENT)
@@ -57,14 +57,17 @@ local status = box("TextLabel", frame, 8, 86, 254, 22, "กำลังโหล
 status.TextColor3 = MUTED
 status.TextSize = 14
 
--- รายการเดียว: คำ 4-6 พยางค์ หน้าละ 6 คำ
+-- แถบเลือกจำนวนพยางค์ และรายการคำหน้าละ 6 คำ
+local less = box("TextButton", frame, 8, 112, 56, 36, "<", ACCENT)
+local sizeLabel = box("TextLabel", frame, 70, 112, 130, 36, "4 พยางค์")
+local more = box("TextButton", frame, 206, 112, 56, 36, ">", ACCENT)
 local rows = {}
 for i = 1, 6 do
-	rows[i] = box("TextButton", frame, 8, 112 + (i - 1) * 40, 254, 36, "-")
+	rows[i] = box("TextButton", frame, 8, 152 + (i - 1) * 40, 254, 36, "-")
 end
-local prev = box("TextButton", frame, 8, 354, 72, 36, "<", ACCENT)
-local pageLabel = box("TextLabel", frame, 86, 354, 98, 36, "0/0")
-local nextPage = box("TextButton", frame, 190, 354, 72, 36, ">", ACCENT)
+local prev = box("TextButton", frame, 8, 394, 72, 36, "<", ACCENT)
+local pageLabel = box("TextLabel", frame, 86, 394, 98, 36, "0/0")
+local nextPage = box("TextButton", frame, 190, 394, 72, 36, ">", ACCENT)
 
 local bubble = box("TextButton", gui, 0, 0, 56, 56, "คำ", ACCENT)
 bubble.Visible = false
@@ -236,6 +239,7 @@ end
 
 ---------------- ค้นหา ----------------
 local found, used, page = {}, {}, 1
+local size, MIN_SIZE, MAX_SIZE = 4, 2, 10
 local letters = {}
 
 local function hasAll(word)
@@ -253,10 +257,11 @@ local function show()
 	page = (page - 1) % pages + 1
 	for i, row in ipairs(rows) do
 		local item = found[(page - 1) * 6 + i]
-		row.Text = item and (item.text .. "  (" .. item.syllables .. ")") or "-"
+		row.Text = item and item.text or "-"
 		row.BackgroundColor3 = (item and used[item.text]) and GREEN or CARD
 	end
 	pageLabel.Text = page .. "/" .. pages
+	sizeLabel.Text = size .. " พยางค์"
 end
 
 local function use(item)
@@ -267,11 +272,11 @@ local function use(item)
 	show()
 end
 
-local function search()
-	found, used, page = {}, {}, 1
+local function refresh()
+	found, page = {}, 1
 	local joined = table.concat(letters)
 	for _, item in ipairs(words) do
-		if item.syllables >= 4 and item.syllables <= 6 and hasAll(item.text) then
+		if #letters > 0 and item.syllables == size and hasAll(item.text) then
 			item.near = item.text:find(joined, 1, true) ~= nil -- ตัวอักษรติดกันตามลำดับโจทย์
 			table.insert(found, item)
 		end
@@ -282,9 +287,21 @@ local function search()
 		return a.text < b.text
 	end)
 	letterLabel.Text = "ตัวอักษร: " .. table.concat(letters, "  ")
-	status.Text = "พบ " .. #found .. " คำ (4-6 พยางค์)"
+	status.Text = "พบ " .. #found .. " คำ"
 	show()
 end
+
+local function search() -- โจทย์ใหม่
+	used = {}
+	refresh()
+end
+
+local function resize(d)
+	size = math.clamp(size + d, MIN_SIZE, MAX_SIZE)
+	if #letters > 0 then refresh() else show() end
+end
+less.Activated:Connect(function() resize(-1) end)
+more.Activated:Connect(function() resize(1) end)
 
 for i, row in ipairs(rows) do
 	row.Activated:Connect(function() use(found[(page - 1) * 6 + i]) end)
