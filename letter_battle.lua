@@ -1,6 +1,10 @@
 -- ตัวช่วยเกมต่อสู้ตัวอักษรไทย: อ่านตัวอักษร -> หาคำที่มีครบทุกตัว -> คัดลอก (กดวางและส่งเอง)
 -- ไม่ต้องใช้ API key
-local DICT_URL = "https://raw.githubusercontent.com/PyThaiNLP/pythainlp/dev/pythainlp/corpus/words_th.txt"
+-- คลังคำจากพจนานุกรมราชบัณฑิตยสถาน (github.com/nv23/thai-wordlist)
+local DICT_URLS = {
+	"https://raw.githubusercontent.com/nv23/thai-wordlist/master/thai-wordlist.txt",
+	"https://raw.githubusercontent.com/nv23/thai-wordlist/main/thai-wordlist.txt",
+}
 
 local UIS = game:GetService("UserInputService")
 local player = game:GetService("Players").LocalPlayer
@@ -228,13 +232,18 @@ local function isThaiWord(word)
 end
 
 local function loadWords()
-	local ok, text = pcall(function() return game:HttpGet(DICT_URL, true) end)
-	if not ok then return false end
-	for line in text:gmatch("[^\r\n]+") do
-		local good, length = isThaiWord(line)
-		if good then table.insert(words, { text = line, length = length, syllables = syllables(line) }) end
+	for _, url in ipairs(DICT_URLS) do
+		local ok, text = pcall(function() return game:HttpGet(url, true) end)
+		if ok then
+			for line in text:gmatch("[^\r\n]+") do
+				line = line:match("^%s*(.-)%s*$")
+				local good, length = isThaiWord(line)
+				if good then table.insert(words, { text = line, length = length, syllables = syllables(line) }) end
+			end
+			if #words > 0 then return true end
+		end
 	end
-	return #words > 0
+	return false
 end
 
 ---------------- ค้นหา ----------------
