@@ -45,7 +45,7 @@ local function box(class, to, x, y, w, h, text, color)
 	return o
 end
 
-local frame = box("Frame", gui, 0, 0, 270, 398, nil, BG)
+local frame = box("Frame", gui, 0, 0, 270, 338, nil, BG)
 frame.Position = UDim2.new(0, 10, 0.38, 0)
 
 local header = box("TextLabel", frame, 8, 8, 180, 36, "หาคำจากตัวอักษร", ACCENT)
@@ -57,13 +57,23 @@ local status = box("TextLabel", frame, 8, 86, 254, 22, "กำลังโหล
 status.TextColor3 = MUTED
 status.TextSize = 14
 
+-- ช่องแยกตามจำนวนพยางค์ 3-7 (คำที่สั้นหรือยาวกว่านี้ไม่แสดง)
+local SIZES = { 3, 4, 5, 6, 7 }
 local rows = {}
-for i = 1, 6 do
-	rows[i] = box("TextButton", frame, 8, 112 + (i - 1) * 40, 254, 36, "-")
+for i, n in ipairs(SIZES) do
+	local y = 112 + (i - 1) * 44
+	rows[n] = {
+		label = box("TextLabel", frame, 8, y, 66, 40, n .. " พยางค์", ACCENT),
+		prev = box("TextButton", frame, 78, y, 30, 40, "<"),
+		word = box("TextButton", frame, 112, y, 112, 40, "-"),
+		next = box("TextButton", frame, 228, y, 34, 40, ">"),
+	}
+	rows[n].label.TextSize = 13
+	rows[n].word.TextScaled = true
+	local limit = Instance.new("UITextSizeConstraint")
+	limit.MaxTextSize = 17
+	limit.Parent = rows[n].word
 end
-local prev = box("TextButton", frame, 8, 354, 72, 36, "ก่อนหน้า")
-local order = box("TextButton", frame, 86, 354, 92, 36, "ยาวก่อน")
-local nextPage = box("TextButton", frame, 184, 354, 78, 36, "ถัดไป", ACCENT)
 
 local bubble = box("TextButton", gui, 0, 0, 56, 56, "คำ", ACCENT)
 bubble.Visible = false
@@ -113,6 +123,102 @@ close.Activated:Connect(function()
 	gui:Destroy()
 end)
 
+---------------- นับพยางค์ (ประมาณจากรูปเขียน) ----------------
+local function set(text)
+	local t = {}
+	for _, c in utf8.codes(text) do t[utf8.char(c)] = true end
+	return t
+end
+local LEAD, AFTER = set("เแโใไ"), set("ะาำิีึืุูัฤ")
+local MARK, CLOSED = set("่้๊๋็ฺ"), set("ะำ")
+local CLUSTER = {}
+for pair in ("กร กล กว ทร ขร ขล ขว คร คล คว ตร ปร ปล พร พล ผล บร บล หง หญ หน หม หย หร หล หว อย"):gmatch("%S+") do
+	CLUSTER[pair] = true
+end
+
+local function syllables(word)
+	-- ตัดตัวการันต์และวรรณยุกต์ก่อน
+	for _, p in ipairs({ "ทร์", "ตร์" }) do word = word:gsub(p, "") end
+	local chars = {}
+	for _, c in utf8.codes(word) do
+		local ch = utf8.char(c)
+		if ch == "์" then
+			local last = table.remove(chars)
+			if last and AFTER[last] then table.remove(chars) end
+		elseif ch == "ๆ" or ch == "ฯ" then
+			-- ข้าม
+		elseif not MARK[ch] then
+			table.insert(chars, ch)
+		end
+	end
+
+	-- จัดเป็นหน่วย: พยัญชนะ + สระของมัน
+	local units, i = {}, 1
+	while i <= #chars do
+		local ch = chars[i]
+		if LEAD[ch] then
+			local c, d = chars[i + 1], chars[i + 2]
+			if not c then break end
+			local u = { c = c, lead = ch, closed = (ch == "ใ" or ch == "ไ") }
+			i = i + 2
+			if d and CLUSTER[c .. d] then u.c = d i = i + 1 end
+			table.insert(units, u)
+		elseif AFTER[ch] then
+			local u = units[#units]
+			if ch == "ฤ" or not u then
+				table.insert(units, { c = ch, vowel = ch })
+			else
+				u.vowel = ch
+				if CLOSED[ch] then u.closed = true end
+			end
+			i = i + 1
+		else
+			table.insert(units, { c = ch })
+			i = i + 1
+		end
+	end
+
+	-- รวมรูปสระที่ใช้พยัญชนะ (อ ว ย รร) และอักษรควบ/นำ
+	local k = 1
+	while k <= #units do
+		local u, v, w = units[k], units[k + 1], units[k + 2]
+		local open = not (u.vowel or u.lead)
+		if v and not (v.vowel or v.lead) and
+			((v.c == "อ" and (open or u.vowel == "ื" or u.lead == "เ"))
+			or (v.c == "ว" and u.vowel == "ั")
+			or (v.c == "ย" and u.lead == "เ" and u.vowel == "ี")) then
+			u.vowel = u.vowel or v.c
+			table.remove(units, k + 1)
+		elseif open and v and w and v.c == "ร" and w.c == "ร" and not (v.vowel or v.lead or w.vowel or w.lead) then
+			u.vowel = "รร"
+			table.remove(units, k + 2)
+			table.remove(units, k + 1)
+		elseif open and v and w and v.c == "ว" and not (v.vowel or v.lead or w.vowel or w.lead) then
+			u.vowel = "ว"
+			table.remove(units, k + 1)
+		elseif open and v and v.vowel and not v.lead and CLUSTER[u.c .. v.c] then
+			table.remove(units, k)
+		else
+			k = k + 1
+		end
+	end
+
+	-- นับ: สระ 1 ตัว = 1 พยางค์, พยัญชนะเปล่าที่เหลือจับคู่กัน
+	local count, bare, canClose = 0, 0, false
+	for _, u in ipairs(units) do
+		if u.vowel or u.lead then
+			count = count + math.ceil(bare / 2) + 1
+			bare = 0
+			canClose = not u.closed
+		elseif canClose then
+			canClose = false -- ตัวสะกด
+		else
+			bare = bare + 1
+		end
+	end
+	return count + math.ceil(bare / 2)
+end
+
 ---------------- คลังคำ ----------------
 local words = {}
 
@@ -132,13 +238,13 @@ local function loadWords()
 	if not ok then return false end
 	for line in text:gmatch("[^\r\n]+") do
 		local good, length = isThaiWord(line)
-		if good then table.insert(words, { text = line, length = length }) end
+		if good then table.insert(words, { text = line, length = length, syllables = syllables(line) }) end
 	end
 	return #words > 0
 end
 
 ---------------- ค้นหา ----------------
-local found, used, page, longFirst = {}, {}, 1, true
+local found, page, used = {}, {}, {}
 local letters = {}
 
 local function hasAll(word)
@@ -152,56 +258,55 @@ local function hasAll(word)
 end
 
 local function show()
-	local pages = math.max(1, math.ceil(#found / 6))
-	page = math.clamp(page, 1, pages)
-	for i, row in ipairs(rows) do
-		local item = found[(page - 1) * 6 + i]
-		row.Text = item and item.text or "-"
-		row.BackgroundColor3 = (item and used[item.text]) and GREEN or CARD
+	for _, n in ipairs(SIZES) do
+		local row, list = rows[n], found[n]
+		local item = list[page[n]]
+		row.word.Text = item and item.text or "-"
+		row.word.BackgroundColor3 = (item and used[item.text]) and GREEN or CARD
+		row.label.Text = string.format("%d พยางค์\n%d/%d", n, item and page[n] or 0, #list)
 	end
-	status.Text = string.format("พบ %d คำ | หน้า %d/%d", #found, page, pages)
 end
 
 local function use(item)
 	if not item or not copy then return end
 	copy(item.text)
 	used[item.text] = true
+	status.Text = "คัดลอกแล้ว: " .. item.text
 	show()
-end
-
-local function sortFound()
-	table.sort(found, function(a, b)
-		if a.length ~= b.length then
-			if longFirst then return a.length > b.length end
-			return a.length < b.length
-		end
-		return a.text < b.text
-	end)
 end
 
 local function search()
-	found, used, page = {}, {}, 1
+	used = {}
+	for _, n in ipairs(SIZES) do found[n], page[n] = {}, 1 end
+	local total = 0
 	for _, item in ipairs(words) do
-		if hasAll(item.text) then table.insert(found, item) end
+		if found[item.syllables] and hasAll(item.text) then
+			table.insert(found[item.syllables], item)
+			total = total + 1
+		end
 	end
-	sortFound()
+	for _, n in ipairs(SIZES) do
+		table.sort(found[n], function(a, b)
+			if a.length ~= b.length then return a.length < b.length end
+			return a.text < b.text
+		end)
+	end
 	letterLabel.Text = "ตัวอักษร: " .. table.concat(letters, "  ")
+	status.Text = "พบ " .. total .. " คำ"
 	show()
-	use(found[1])
 end
 
-for i, row in ipairs(rows) do
-	row.Activated:Connect(function() use(found[(page - 1) * 6 + i]) end)
+for _, n in ipairs(SIZES) do
+	found[n], page[n] = {}, 1
+	local function step(d)
+		if #found[n] == 0 then return end
+		page[n] = (page[n] - 1 + d) % #found[n] + 1
+		show()
+	end
+	rows[n].prev.Activated:Connect(function() step(-1) end)
+	rows[n].next.Activated:Connect(function() step(1) end)
+	rows[n].word.Activated:Connect(function() use(found[n][page[n]]) end)
 end
-prev.Activated:Connect(function() page = page - 1 show() end)
-nextPage.Activated:Connect(function() page = page + 1 show() end)
-order.Activated:Connect(function()
-	longFirst = not longFirst
-	order.Text = longFirst and "ยาวก่อน" or "สั้นก่อน"
-	page = 1
-	sortFound()
-	show()
-end)
 
 ---------------- อ่านตัวอักษรจากจอ ----------------
 local function visible(o)
