@@ -82,12 +82,12 @@ local function clearMark()
 	if stroke then stroke:Destroy() stroke = nil end
 end
 
-local function show(index, choices, known)
+local function show(index, choices, known, hudName)
 	clearMark()
 	local color = known and GREEN or ORANGE
 	answerLabel.BackgroundColor3 = color
 	answerLabel.Text = (known and "เฉลยจำไว้: " or "AI เดา: ") .. LETTERS[index] .. ". " .. choices[index]
-	local hud = playerGui:FindFirstChild("QuizHUD")
+	local hud = playerGui:FindFirstChild(hudName)
 	local button = hud and hud:FindFirstChild("Choice" .. index, true)
 	if button then
 		stroke = Instance.new("UIStroke")
@@ -115,49 +115,111 @@ local function askAI(q, choices)
 end
 
 ---------------- ฟังคำถามจากเกม ----------------
-local current, choicesNow, serial = nil, nil, 0
+local serial = 0
+local shared = quizEvent.Parent
+local IDLE = Color3.fromRGB(33, 39, 62)
 
-local events = quizEvent.OnClientEvent:Connect(function(data)
-	if data.t == "Question" then
-		serial = serial + 1
-		local id = serial
-		current, choicesNow = data.q, data.choices
-		clearMark()
-		answerLabel.BackgroundColor3 = Color3.fromRGB(33, 39, 62)
-		if not current or not choicesNow then return end
-		local q, choices = current, choicesNow
-		task.defer(function()
-			for i, c in ipairs(choices) do
-				if memory[q] == c then show(i, choices, true) return end
-			end
-			if not API_KEY or not httpRequest then
-				answerLabel.Text = "ยังไม่เคยเจอข้อนี้ (ไม่มีคีย์ AI)"
-				return
-			end
-			answerLabel.Text = "กำลังคิด..."
-			local ok, index = pcall(askAI, q, choices)
-			if id ~= serial or not gui.Parent then return end
-			if ok and index and choices[index] then
-				show(index, choices, false)
-			else
-				answerLabel.Text = "AI ตอบไม่ได้: " .. tostring(index)
-			end
-		end)
-	elseif data.t == "Result" then
-		serial = serial + 1
-		clearMark()
-		local right = choicesNow and data.correctIndex and choicesNow[data.correctIndex]
-		if current and right then
-			memory[current] = right
-			if writefile then pcall(function() writefile(FILE, Http:JSONEncode(memory)) end) end
-			answerLabel.BackgroundColor3 = GREEN
-			answerLabel.Text = "จำเฉลยแล้ว: " .. right
+local function solve(q, choices, hudName)
+	serial = serial + 1
+	local id = serial
+	clearMark()
+	answerLabel.BackgroundColor3 = IDLE
+	task.defer(function()
+		for i, c in ipairs(choices) do
+			if memory[q] == c then show(i, choices, true, hudName) return end
 		end
+		if not API_KEY or not httpRequest then
+			answerLabel.Text = "ยังไม่เคยเจอข้อนี้ (ไม่มีคีย์ AI)"
+			return
+		end
+		answerLabel.Text = "กำลังคิด..."
+		local ok, index = pcall(askAI, q, choices)
+		if id ~= serial or not gui.Parent then return end
+		if ok and index and choices[index] then
+			show(index, choices, false, hudName)
+		else
+			answerLabel.Text = "AI ตอบไม่ได้: " .. tostring(index)
+		end
+	end)
+end
+
+local function learn(q, choices, correctIndex)
+	serial = serial + 1
+	clearMark()
+	local right = choices and correctIndex and choices[correctIndex]
+	if q and right then
+		memory[q] = right
+		if writefile then pcall(function() writefile(FILE, Http:JSONEncode(memory)) end) end
+		answerLabel.BackgroundColor3 = GREEN
+		answerLabel.Text = "จำเฉลยแล้ว: " .. right
 	end
+end
+
+---------------- ข้อผสมสาร (สูตรมากับตัวเกม) ----------------
+local lab
+pcall(function() lab = require(shared:WaitForChild("Config")).LAB end)
+
+local function showRecipe(recipe, bottles)
+	if not recipe then return false end
+	local have = {}
+	for _, v in pairs(type(bottles) == "table" and bottles or {}) do have[v] = true end
+	local pair = recipe.answers[1]
+	for _, option in ipairs(recipe.answers) do
+		if have[option[1]] and have[option[2]] then pair = option break end
+	end
+	local names = {}
+	for i, key in ipairs(pair) do
+		local item = lab.ingredients[key]
+		names[i] = item and item.name or key
+	end
+	serial = serial + 1
+	clearMark()
+	answerLabel.BackgroundColor3 = GREEN
+	answerLabel.Text = "ผสม: " .. table.concat(names, " + ")
+	return true
+end
+
+local current, choicesNow
+local connections = {}
+table.insert(connections, quizEvent.OnClientEvent:Connect(function(data)
+	if data.t == "LabStart" and lab then
+		showRecipe(lab.recipes[tonumber(data.recipe) or 0], data.bottles)
+	elseif data.t == "Question" then
+		current, choicesNow = data.q, data.choices
+		if current and lab then
+			for _, recipe in ipairs(lab.recipes) do
+				if current:find(recipe.goal, 1, true) then
+					showRecipe(recipe)
+					return
+				end
+			end
+		end
+		-- ข้อที่ไม่มีตัวเลือก (ผสมสาร วาดรูป ฯลฯ) ไม่ต้องถาม AI
+		if data.lab or not current or type(choicesNow) ~= "table" or not choicesNow[1] or choicesNow[1] == "" then return end
+		solve(current, choicesNow, "QuizHUD")
+	elseif data.t == "Result" then
+		learn(current, choicesNow, data.correctIndex)
+		current, choicesNow = nil, nil
+	end
+end))
+
+---------------- โหมดสายฟ้า ----------------
+task.spawn(function()
+	local remote = shared:WaitForChild("QuizLightning", 60)
+	if not remote or not gui.Parent then return end
+	local q, choices
+	table.insert(connections, remote.OnClientEvent:Connect(function(data)
+		if data.t == "Q" then
+			q, choices = data.q, data.choices
+			solve(q, choices, "LightningHUD")
+		elseif data.t == "R" then
+			learn(q, choices, data.correctIndex)
+		end
+	end))
 end)
 
 local function stop()
-	events:Disconnect()
+	for _, c in ipairs(connections) do c:Disconnect() end
 	moved:Disconnect()
 	ended:Disconnect()
 	clearMark()
